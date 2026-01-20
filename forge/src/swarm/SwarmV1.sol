@@ -16,6 +16,8 @@ import {ContributionCalculator} from "../contribution/ContributionCalculator.sol
 import {ICompensation} from "../compensation/types.sol";
 import {TrainerContributed} from "../contribution/types.sol";
 import {IMPCCoordinator} from "../mpc/types.sol";
+import {SwarmMPCCoordinator} from "../mpc/SwarmMPCCoordinator.sol";
+import {StoffelMPCAdapter} from "../mpc/StoffelMPCAdapter.sol";
 
 /**
  * @title SwarmV1
@@ -204,6 +206,48 @@ contract SwarmV1 is
             revert MPCNotEnabled();
         }
         return IMPCCoordinator(getMPCCoordinator()).getMPCResult(roundId);
+    }
+
+    /// @notice Reserve an input mask index for privacy-preserving evaluation
+    /// @param maskIndex The input mask index to reserve
+    /// @dev Can only be called by evaluators when MPC is enabled and in input collection phase.
+    ///      After reserving, the evaluator must obtain the mask off-chain from MPC nodes
+    ///      before calling submitMaskedEvaluation.
+    function reserveEvaluationMask(uint256 maskIndex) external onlyEvaluator(msg.sender) {
+        if (!isMPCEnabled()) {
+            revert MPCNotEnabled();
+        }
+        // Get the underlying SwarmMPCCoordinator from the adapter
+        StoffelMPCAdapter adapter = StoffelMPCAdapter(getMPCCoordinator());
+        SwarmMPCCoordinator coordinator = SwarmMPCCoordinator(adapter.getCoordinator());
+        coordinator.reserveInputMask(maskIndex);
+    }
+
+    /// @notice Submit a masked evaluation score for privacy-preserving computation
+    /// @param maskedScore The masked evaluation score (raw score + input mask)
+    /// @param maskIndex The input mask index that was previously reserved
+    /// @dev Can only be called by evaluators who have reserved the specified mask index.
+    ///      The mask must be obtained off-chain from MPC nodes. After all masked inputs
+    ///      are submitted, the aggregator can trigger MPC computation.
+    function submitMaskedEvaluation(uint256 maskedScore, uint256 maskIndex) external onlyEvaluator(msg.sender) {
+        if (!isMPCEnabled()) {
+            revert MPCNotEnabled();
+        }
+        // Get the underlying SwarmMPCCoordinator from the adapter
+        StoffelMPCAdapter adapter = StoffelMPCAdapter(getMPCCoordinator());
+        SwarmMPCCoordinator coordinator = SwarmMPCCoordinator(adapter.getCoordinator());
+        coordinator.submitMaskedInput(maskedScore, maskIndex);
+    }
+
+    /// @notice Get the number of input masks still available for reservation
+    /// @return The number of unreserved input mask indices
+    function getAvailableInputMasks() external view returns (uint256) {
+        if (!isMPCEnabled()) {
+            return 0;
+        }
+        StoffelMPCAdapter adapter = StoffelMPCAdapter(getMPCCoordinator());
+        SwarmMPCCoordinator coordinator = SwarmMPCCoordinator(adapter.getCoordinator());
+        return coordinator.currentlyAvailableInputMasks();
     }
 
     function distribute(

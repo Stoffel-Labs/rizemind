@@ -74,6 +74,9 @@ contract MPCCoordinatorFactory is AccessControl {
     /// @param salt Salt for CREATE2 deployment
     /// @param initData ABI-encoded initialization parameters
     /// @return The address of the deployed adapter
+    /// @dev The adapter is granted PARTY_ROLE and DESIGNATED_PARTY_ROLE on the coordinator
+    ///      so it can call Stoffel lifecycle functions. The coordinator's ownership is
+    ///      transferred to the adapter for role management.
     function _createStoffelAdapter(bytes32 salt, bytes memory initData) internal returns (address) {
         // Decode init data for SwarmMPCCoordinator and StoffelMPCAdapter
         (
@@ -87,6 +90,8 @@ contract MPCCoordinatorFactory is AccessControl {
         ) = abi.decode(initData, (bytes32, uint256, uint256, address, address[], uint256, address));
 
         // Deploy the underlying SwarmMPCCoordinator
+        // Note: designatedParty from initData is passed for initial setup,
+        // but the adapter will also be granted roles for lifecycle control
         bytes32 coordinatorSalt = keccak256(abi.encodePacked(salt, "coordinator"));
         bytes memory coordinatorBytecode = abi.encodePacked(
             type(SwarmMPCCoordinator).creationCode,
@@ -101,6 +106,20 @@ contract MPCCoordinatorFactory is AccessControl {
             abi.encode(coordinator, aggregator)
         );
         address adapter = Create2.deploy(0, adapterSalt, adapterBytecode);
+
+        // Grant the adapter both PARTY_ROLE and DESIGNATED_PARTY_ROLE
+        // This allows the adapter to call Stoffel lifecycle functions on behalf of the aggregator
+        SwarmMPCCoordinator coordinatorInstance = SwarmMPCCoordinator(coordinator);
+        coordinatorInstance.grantAggregatorRoles(adapter);
+
+        // Grant the coordinator itself PARTY_ROLE to work around Stoffel SDK's
+        // isDesignatedParty check that requires msg.sender (the coordinator) to be a party
+        // when called via this.isDesignatedParty() in the modifier
+        coordinatorInstance.grantSelfPartyRole();
+
+        // Transfer coordinator ownership to the adapter
+        // This allows the adapter to manage roles in the future
+        coordinatorInstance.transferOwnership(adapter);
 
         emit MPCCoordinatorCreated(STOFFEL_ADAPTER_ID, adapter, msg.sender);
 

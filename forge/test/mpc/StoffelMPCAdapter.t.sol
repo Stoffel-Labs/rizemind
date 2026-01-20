@@ -19,7 +19,8 @@ contract StoffelMPCAdapterTest is Test {
     address public mpcNode4 = makeAddr("mpcNode4");
 
     bytes32 public constant DEFAULT_PROGRAM_HASH = keccak256("test-program");
-    uint256 public constant N_PARTIES = 4;
+    // N_PARTIES = 7 to accommodate: 4 MPC nodes + adapter + coordinator self + some buffer
+    uint256 public constant N_PARTIES = 7;
     uint256 public constant THRESHOLD = 1;
     uint256 public constant INPUT_MASKS_PER_ROUND = 10;
 
@@ -110,5 +111,98 @@ contract StoffelMPCAdapterTest is Test {
         assertEq(chainId, block.chainid);
         assertEq(verifyingContract, address(adapter));
         assertEq(fields, hex"0f");  // EIP712 default fields
+    }
+
+    // ============================================================================
+    // PHASE 2: Aggregator Roles Tests
+    // ============================================================================
+
+    function test_grantAggregatorRoles() public {
+        address newParty = makeAddr("newParty");
+
+        // Grant roles to the adapter (simulating factory behavior)
+        coordinator.grantAggregatorRoles(address(adapter));
+
+        // Verify the adapter now has both roles
+        assertTrue(coordinator.hasAggregatorRoles(address(adapter)));
+    }
+
+    function test_grantAggregatorRoles_onlyOwner() public {
+        address newParty = makeAddr("newParty");
+
+        vm.prank(mpcNode1);
+        vm.expectRevert();
+        coordinator.grantAggregatorRoles(newParty);
+    }
+
+    function test_revokeAggregatorRoles() public {
+        // First grant roles
+        coordinator.grantAggregatorRoles(address(adapter));
+        assertTrue(coordinator.hasAggregatorRoles(address(adapter)));
+
+        // Then revoke them
+        coordinator.revokeAggregatorRoles(address(adapter));
+        assertFalse(coordinator.hasAggregatorRoles(address(adapter)));
+    }
+
+    function test_hasAggregatorRoles_false_initially() public view {
+        // The adapter doesn't have roles unless explicitly granted
+        assertFalse(coordinator.hasAggregatorRoles(address(adapter)));
+    }
+
+    function test_startMPCRound_withProperRoles() public {
+        // Grant the adapter both PARTY_ROLE and DESIGNATED_PARTY_ROLE
+        coordinator.grantAggregatorRoles(address(adapter));
+
+        // Grant the coordinator itself PARTY_ROLE for Stoffel SDK compatibility
+        coordinator.grantSelfPartyRole();
+
+        // Transfer ownership to adapter (so it can manage coordinator)
+        coordinator.transferOwnership(address(adapter));
+
+        // Now the aggregator should be able to start an MPC round
+        vm.prank(aggregator);
+        adapter.startMPCRound(1, DEFAULT_PROGRAM_HASH);
+
+        // Check that the round was initialized
+        assertEq(coordinator.currentSwarmRound(), 1);
+    }
+
+    function test_fullMPCLifecycle_withProperRoles() public {
+        // Grant the adapter both roles and transfer ownership
+        coordinator.grantAggregatorRoles(address(adapter));
+
+        // Grant the coordinator itself PARTY_ROLE for Stoffel SDK compatibility
+        coordinator.grantSelfPartyRole();
+
+        coordinator.transferOwnership(address(adapter));
+
+        uint256 roundId = 1;
+
+        // 1. Start MPC round - preprocessing completes immediately and moves to input collection
+        vm.prank(aggregator);
+        adapter.startMPCRound(roundId, DEFAULT_PROGRAM_HASH);
+        // After startMPCRound, we're in ClientInputMaskReservationRound which maps to InputCollection
+        assertEq(uint256(adapter.getMPCPhase(roundId)), uint256(IMPCCoordinator.MPCPhase.InputCollection));
+
+        // 2. Transition to CollectingClientInputRound (still InputCollection phase)
+        vm.prank(aggregator);
+        adapter.transitionToInputCollection(roundId);
+        assertEq(uint256(adapter.getMPCPhase(roundId)), uint256(IMPCCoordinator.MPCPhase.InputCollection));
+
+        // 3. Trigger computation
+        vm.prank(aggregator);
+        adapter.triggerComputation(roundId);
+        assertEq(uint256(adapter.getMPCPhase(roundId)), uint256(IMPCCoordinator.MPCPhase.Computation));
+
+        // 4. Finalize round with result
+        bytes memory result = abi.encode(uint256(100), uint256(200));
+        vm.prank(aggregator);
+        adapter.finalizeRound(roundId, result);
+
+        // Verify completion
+        assertTrue(adapter.isMPCComplete(roundId));
+        assertEq(adapter.getMPCResult(roundId), result);
+        assertEq(uint256(adapter.getMPCPhase(roundId)), uint256(IMPCCoordinator.MPCPhase.Completed));
     }
 }

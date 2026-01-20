@@ -124,19 +124,23 @@ contract StoffelMPCAdapter is IMPCCoordinator, EIP712, IERC165 {
         return coordinator.getRoundResult(roundId);
     }
 
-    /// @notice Transition MPC to input collection phase
+    /// @notice Transition MPC to input collection phase (CollectingClientInputRound)
     /// @param roundId The swarm training round ID
+    /// @dev Can be called from either Preprocessing (PreprocessingRound) or early InputCollection
+    ///      (ClientInputMaskReservationRound). Both transition to CollectingClientInputRound.
     function transitionToInputCollection(uint256 roundId) external override onlyAggregator {
         _requireCurrentRound(roundId);
 
         MPCPhase currentPhase = this.getMPCPhase(roundId);
-        if (currentPhase != MPCPhase.Preprocessing) {
-            revert InvalidMPCPhase(roundId, MPCPhase.Preprocessing, currentPhase);
+        // Accept both Preprocessing and InputCollection (ClientInputMaskReservationRound)
+        // since startMPCRound already moves through preprocessing
+        if (currentPhase != MPCPhase.Preprocessing && currentPhase != MPCPhase.InputCollection) {
+            revert InvalidMPCPhase(roundId, MPCPhase.InputCollection, currentPhase);
         }
 
         coordinator.gatherInputs();
 
-        emit MPCPhaseChanged(roundId, MPCPhase.Preprocessing, MPCPhase.InputCollection);
+        emit MPCPhaseChanged(roundId, currentPhase, MPCPhase.InputCollection);
     }
 
     /// @notice Trigger the off-chain MPC computation

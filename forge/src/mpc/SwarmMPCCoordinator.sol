@@ -52,6 +52,19 @@ contract SwarmMPCCoordinator is StoffelCoordinator {
     /// @notice Error thrown when round is already complete
     error RoundAlreadyComplete(uint256 roundId);
 
+    /// @notice Error thrown when caller is not the designated party
+    error NotDesignatedParty();
+
+    /// @notice Custom modifier to check designated party role
+    /// @dev Workaround for Stoffel SDK's buggy isDesignatedParty function
+    ///      which has an off-by-one error in its loop (i <= n instead of i < n)
+    modifier onlyDesignatedPartyFixed() {
+        if (!hasRole(DESIGNATED_PARTY_ROLE, msg.sender)) {
+            revert NotDesignatedParty();
+        }
+        _;
+    }
+
     /// @param stoffelProgramHash Default program hash for MPC computations
     /// @param n Total number of MPC parties
     /// @param t Fault tolerance threshold
@@ -73,7 +86,7 @@ contract SwarmMPCCoordinator is StoffelCoordinator {
     /// @param swarmRoundId The swarm training round ID
     /// @param programHash The program hash for this round's computation
     /// @dev Can only be called when coordinator is in PreprocessingRound
-    function initializeSwarmRound(uint256 swarmRoundId, bytes32 programHash) external onlyDesignatedParty {
+    function initializeSwarmRound(uint256 swarmRoundId, bytes32 programHash) external onlyDesignatedPartyFixed {
         if (_roundComplete[swarmRoundId]) {
             revert RoundAlreadyComplete(swarmRoundId);
         }
@@ -90,12 +103,12 @@ contract SwarmMPCCoordinator is StoffelCoordinator {
     function startPreprocessing()
         external
         override
-        onlyDesignatedParty
+        onlyDesignatedPartyFixed
         atRound(Round.PreprocessingRound)
     {
-        // Initialize input mask buffer for this round
-        // The buffer size is based on expected number of trainers/evaluators
-        this.initialzeInputMaskBuffer(inputMasksPerRound);
+        // Initialize input mask buffer for this round using internal implementation
+        // to avoid Stoffel SDK's buggy isDesignatedParty function
+        _initializeInputMaskBufferInternal(inputMasksPerRound);
 
         emit PreprocessingRoundExecuted(msg.sender, block.timestamp);
         emit SwarmPreprocessingStarted(currentSwarmRound, inputMasksPerRound);
@@ -103,12 +116,24 @@ contract SwarmMPCCoordinator is StoffelCoordinator {
         _nextRound();
     }
 
+    /// @notice Internal implementation of input mask buffer initialization
+    /// @param nIndicesToReserve Number of input mask indices to make available
+    /// @dev Workaround for Stoffel SDK's buggy onlyDesignatedParty modifier
+    ///      used in StoffelInputManager.initialzeInputMaskBuffer
+    function _initializeInputMaskBufferInternal(uint256 nIndicesToReserve) internal {
+        require(nTotalIndices == 0, "The index buffer has already been set");
+        nTotalIndices = nIndicesToReserve;
+        nIndicesLeft = nIndicesToReserve;
+
+        emit IndexBufferEvent(nTotalIndices, msg.sender);
+    }
+
     /// @notice Transition to input gathering phase
     /// @dev Allows clients to reserve input mask indices and submit masked inputs
     function gatherInputs()
         external
         override
-        onlyDesignatedParty
+        onlyDesignatedPartyFixed
         atRound(Round.ClientInputMaskReservationRound)
     {
         emit ClientInputMaskReversationEvent(msg.sender, block.timestamp);
@@ -123,7 +148,7 @@ contract SwarmMPCCoordinator is StoffelCoordinator {
     function initiateMPCComputation()
         external
         override
-        onlyDesignatedParty
+        onlyDesignatedPartyFixed
         atRound(Round.CollectingClientInputRound)
     {
         bytes32 programHash = _roundProgramHash[currentSwarmRound];
@@ -141,7 +166,7 @@ contract SwarmMPCCoordinator is StoffelCoordinator {
     function publishOutputs()
         external
         override
-        onlyDesignatedParty
+        onlyDesignatedPartyFixed
         atRound(Round.MPCTaskExecutionRound)
     {
         // Results are set via setRoundResult before calling publishOutputs
@@ -159,7 +184,7 @@ contract SwarmMPCCoordinator is StoffelCoordinator {
     /// @dev Called by designated party after off-chain MPC completes
     function setRoundResult(uint256 swarmRoundId, bytes calldata result)
         external
-        onlyDesignatedParty
+        onlyDesignatedPartyFixed
     {
         if (swarmRoundId != currentSwarmRound) {
             revert WrongSwarmRound(currentSwarmRound, swarmRoundId);
@@ -172,7 +197,7 @@ contract SwarmMPCCoordinator is StoffelCoordinator {
     /// @dev Called after results are published and outputs collected
     function finalizeSwarmRound(uint256 swarmRoundId)
         external
-        onlyDesignatedParty
+        onlyDesignatedPartyFixed
     {
         if (swarmRoundId != currentSwarmRound) {
             revert WrongSwarmRound(currentSwarmRound, swarmRoundId);
@@ -214,5 +239,37 @@ contract SwarmMPCCoordinator is StoffelCoordinator {
     /// @param _inputMasksPerRound New value for input masks per round
     function setInputMasksPerRound(uint256 _inputMasksPerRound) external onlyOwner {
         inputMasksPerRound = _inputMasksPerRound;
+    }
+
+    /// @notice Grant an address both PARTY_ROLE and DESIGNATED_PARTY_ROLE
+    /// @param account The address to grant roles to (typically the swarm aggregator)
+    /// @dev Used to integrate the swarm aggregator as the MPC coordinator
+    ///      The aggregator needs PARTY_ROLE to call Stoffel functions and
+    ///      DESIGNATED_PARTY_ROLE to trigger MPC phase transitions
+    function grantAggregatorRoles(address account) external onlyOwner {
+        _grantRole(PARTY_ROLE, account);
+        _grantRole(DESIGNATED_PARTY_ROLE, account);
+    }
+
+    /// @notice Revoke aggregator roles from an address
+    /// @param account The address to revoke roles from
+    function revokeAggregatorRoles(address account) external onlyOwner {
+        _revokeRole(PARTY_ROLE, account);
+        _revokeRole(DESIGNATED_PARTY_ROLE, account);
+    }
+
+    /// @notice Check if an address has aggregator roles (both PARTY_ROLE and DESIGNATED_PARTY_ROLE)
+    /// @param account The address to check
+    /// @return True if account has both roles
+    function hasAggregatorRoles(address account) external view returns (bool) {
+        return hasRole(PARTY_ROLE, account) && hasRole(DESIGNATED_PARTY_ROLE, account);
+    }
+
+    /// @notice Grant the coordinator itself PARTY_ROLE to work around Stoffel SDK's
+    ///         isDesignatedParty check that requires msg.sender to be a party
+    /// @dev This is needed because when the modifier calls this.isDesignatedParty(),
+    ///      msg.sender becomes the coordinator itself, which must be a party
+    function grantSelfPartyRole() external onlyOwner {
+        _grantRole(PARTY_ROLE, address(this));
     }
 }
