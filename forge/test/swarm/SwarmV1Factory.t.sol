@@ -89,11 +89,12 @@ contract SwarmV1FactoryTest is Test {
         compensationFactory.registerCompensationImplementation(address(compensationImpl));
         
         swarmFactory = new SwarmV1Factory(
-            address(swarmImpl), 
+            address(swarmImpl),
             address(selectorFactory),
             address(calculatorFactory),
             address(accessControlFactory),
-            address(compensationFactory)
+            address(compensationFactory),
+            address(0)  // MPC coordinator factory (disabled)
         );
         vm.stopPrank();
     }
@@ -262,6 +263,10 @@ contract SwarmV1FactoryTest is Test {
             contributionCalculator: calculatorParams,
             accessControl: accessControlParams,
             compensation: compensationParams,
+            mpcCoordinator: SwarmV1Factory.MPCCoordinatorParams({
+                id: bytes32(0),  // Disabled - no MPC coordinator
+                initData: bytes("")
+            }),
             trainingPhaseConfiguration: BaseTrainingPhases.TrainingPhaseConfiguration({
                 ttl: 1000
             }),

@@ -6,6 +6,7 @@ import {ISelector} from "../../sampling/ISelector.sol";
 import {IContributionCalculator} from "../../contribution/types.sol";
 import {IAccessControl} from "../../access/IAccessControl.sol";
 import {ICompensation} from "../../compensation/types.sol";
+import {IMPCCoordinator, MPCCoordinatorUpdated} from "../../mpc/types.sol";
 import {Initializable} from "@openzeppelin-contracts-upgradeable-5.2.0/proxy/utils/Initializable.sol";
 
 /// @title SwarmCore
@@ -18,6 +19,7 @@ contract SwarmCore is Initializable {
         address contributionCalculator;
         address accessControl;
         address compensation;
+        address mpcCoordinator;
     }
 
     // Storage slot for SwarmCore namespace
@@ -63,6 +65,9 @@ contract SwarmCore is Initializable {
     /// @notice Error thrown when the provided address doesn't support ICompensation interface
     error InvalidCompensation();
 
+    /// @notice Error thrown when the provided address doesn't support IMPCCoordinator interface
+    error InvalidMPCCoordinator();
+
     /// @notice Error thrown when trying to call a function on a non-initialized contract
     error NotInitialized();
 
@@ -78,11 +83,18 @@ contract SwarmCore is Initializable {
     }
 
     function __SwarmCore_init(address initialTrainerSelector, address initialEvaluatorSelector, address initialContributionCalculator, address initialAccessControl, address initialCompensation) internal onlyInitializing {
+        __SwarmCore_init(initialTrainerSelector, initialEvaluatorSelector, initialContributionCalculator, initialAccessControl, initialCompensation, address(0));
+    }
+
+    function __SwarmCore_init(address initialTrainerSelector, address initialEvaluatorSelector, address initialContributionCalculator, address initialAccessControl, address initialCompensation, address initialMPCCoordinator) internal onlyInitializing {
         _updateTrainerSelector(initialTrainerSelector);
         _updateEvaluatorSelector(initialEvaluatorSelector);
         _updateContributionCalculator(initialContributionCalculator);
         _updateAccessControl(initialAccessControl);
         _updateCompensation(initialCompensation);
+        if (initialMPCCoordinator != address(0)) {
+            _updateMPCCoordinator(initialMPCCoordinator);
+        }
     }
 
     /// @notice Get the current trainer selector contract address
@@ -113,6 +125,18 @@ contract SwarmCore is Initializable {
     /// @return The address of the current compensation contract
     function getCompensation() public view returns (address) {
         return _getSwarmCoreStorage().compensation;
+    }
+
+    /// @notice Get the current MPC coordinator contract address
+    /// @return The address of the current MPC coordinator contract (address(0) if not set)
+    function getMPCCoordinator() public view returns (address) {
+        return _getSwarmCoreStorage().mpcCoordinator;
+    }
+
+    /// @notice Check if MPC is enabled for this swarm
+    /// @return True if an MPC coordinator is configured
+    function isMPCEnabled() public view returns (bool) {
+        return _getSwarmCoreStorage().mpcCoordinator != address(0);
     }
 
     /// @notice Internal function to update the trainer selector
@@ -195,6 +219,22 @@ contract SwarmCore is Initializable {
         emit CompensationUpdated(previousCompensation, newCompensation);
     }
 
+    /// @notice Internal function to update the MPC coordinator
+    /// @dev Validates interface support before updating storage. Address(0) is allowed to disable MPC.
+    /// @param newMPCCoordinator The new MPC coordinator contract address (or address(0) to disable)
+    function _updateMPCCoordinator(address newMPCCoordinator) internal {
+        // address(0) is allowed to disable MPC
+        if (newMPCCoordinator != address(0) && !_supportsIMPCCoordinator(newMPCCoordinator)) {
+            revert InvalidMPCCoordinator();
+        }
+
+        SwarmCoreStorage storage $ = _getSwarmCoreStorage();
+        address previousCoordinator = $.mpcCoordinator;
+        $.mpcCoordinator = newMPCCoordinator;
+
+        emit MPCCoordinatorUpdated(previousCoordinator, newMPCCoordinator);
+    }
+
     /// @notice Check if an address supports the ISelector interface
     /// @param addr The address to check
     /// @return True if the address supports ISelector interface, false otherwise
@@ -249,6 +289,21 @@ contract SwarmCore is Initializable {
         }
 
         try IERC165(addr).supportsInterface(type(ICompensation).interfaceId) returns (bool supported) {
+            return supported;
+        } catch {
+            return false;
+        }
+    }
+
+    /// @notice Check if an address supports the IMPCCoordinator interface
+    /// @param addr The address to check
+    /// @return True if the address supports IMPCCoordinator interface, false otherwise
+    function _supportsIMPCCoordinator(address addr) internal view returns (bool) {
+        if (addr == address(0)) {
+            return false;
+        }
+
+        try IERC165(addr).supportsInterface(type(IMPCCoordinator).interfaceId) returns (bool supported) {
             return supported;
         } catch {
             return false;

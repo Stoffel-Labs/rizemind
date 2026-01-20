@@ -10,6 +10,7 @@ import {CalculatorFactory} from "../contribution/CalculatorFactory.sol";
 import {AccessControlFactory} from "../access/AccessControlFactory.sol";
 import {CompensationFactory} from "../compensation/CompensationFactory.sol";
 import {BaseTrainingPhases} from "../training/BaseTrainingPhases.sol";
+import {MPCCoordinatorFactory} from "../mpc/MPCCoordinatorFactory.sol";
 
 // aderyn-ignore-next-line(centralization-risk)
 contract SwarmV1Factory is AccessControl {
@@ -18,6 +19,7 @@ contract SwarmV1Factory is AccessControl {
     address private _calculatorFactory;
     address private _accessControlFactory;
     address private _compensationFactory;
+    address private _mpcCoordinatorFactory;
 
     event ContractCreated(
         address indexed proxyAddress,
@@ -28,6 +30,7 @@ contract SwarmV1Factory is AccessControl {
     event CalculatorFactoryUpdated(address indexed oldFactory, address indexed newFactory);
     event AccessControlFactoryUpdated(address indexed oldFactory, address indexed newFactory);
     event CompensationFactoryUpdated(address indexed oldFactory, address indexed newFactory);
+    event MPCCoordinatorFactoryUpdated(address indexed oldFactory, address indexed newFactory);
 
     struct SwarmV1Params {
         string name;
@@ -53,6 +56,11 @@ contract SwarmV1Factory is AccessControl {
         bytes initData;
     }
 
+    struct MPCCoordinatorParams {
+        bytes32 id;
+        bytes initData;
+    }
+
     struct SwarmParams {
         SwarmV1Params swarm;
         SelectorParams trainerSelector;
@@ -60,22 +68,25 @@ contract SwarmV1Factory is AccessControl {
         CalculatorParams contributionCalculator;
         AccessControlParams accessControl;
         CompensationParams compensation;
+        MPCCoordinatorParams mpcCoordinator;
         BaseTrainingPhases.TrainingPhaseConfiguration trainingPhaseConfiguration;
         BaseTrainingPhases.EvaluationPhaseConfiguration evaluationPhaseConfiguration;
     }
 
     constructor(
-        address logicContract, 
-        address selectorFactory, 
+        address logicContract,
+        address selectorFactory,
         address calculatorFactory,
         address accessControlFactory,
-        address compensationFactory
+        address compensationFactory,
+        address mpcCoordinatorFactory
     ) {
         _logicContract = logicContract;
         _selectorFactory = selectorFactory;
         _calculatorFactory = calculatorFactory;
         _accessControlFactory = accessControlFactory;
         _compensationFactory = compensationFactory;
+        _mpcCoordinatorFactory = mpcCoordinatorFactory;
         _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
     }
 
@@ -125,6 +136,17 @@ contract SwarmV1Factory is AccessControl {
             params.compensation.initData
         );
 
+        // MPC coordinator is optional - only deploy if id is non-zero
+        address mpcCoordinator = address(0);
+        if (params.mpcCoordinator.id != bytes32(0) && _mpcCoordinatorFactory != address(0)) {
+            bytes32 saltMPCCoordinator = keccak256(abi.encodePacked(salt,"mpc-coordinator"));
+            mpcCoordinator = MPCCoordinatorFactory(_mpcCoordinatorFactory).createMPCCoordinator(
+                params.mpcCoordinator.id,
+                saltMPCCoordinator,
+                params.mpcCoordinator.initData
+            );
+        }
+
         SwarmV1 swarm = SwarmV1(proxy);
         swarm.initialize(
             SwarmV1.SwarmV1InitializeParams({
@@ -134,6 +156,7 @@ contract SwarmV1Factory is AccessControl {
                 initialContributionCalculator: calculatorFactory,
                 initialAccessControl: accessControl,
                 initialCompensation: compensation,
+                initialMPCCoordinator: mpcCoordinator,
                 trainingPhaseConfiguration: params.trainingPhaseConfiguration,
                 evaluationPhaseConfiguration: params.evaluationPhaseConfiguration
             })
@@ -211,10 +234,26 @@ contract SwarmV1Factory is AccessControl {
     /// @param compensationFactory The new compensation factory address
     function setCompensationFactory(address compensationFactory) external onlyRole(DEFAULT_ADMIN_ROLE) {
         require(compensationFactory != address(0), "compensation factory cannot be null");
-        
+
         address oldFactory = _compensationFactory;
         _compensationFactory = compensationFactory;
-        
+
         emit CompensationFactoryUpdated(oldFactory, compensationFactory);
+    }
+
+    /// @notice Get the current MPC coordinator factory address
+    /// @return The address of the MPC coordinator factory (address(0) if not set)
+    function getMPCCoordinatorFactory() external view returns (address) {
+        return _mpcCoordinatorFactory;
+    }
+
+    /// @notice Set the MPC coordinator factory address
+    /// @dev Only callable by DEFAULT_ADMIN_ROLE. Can be set to address(0) to disable MPC.
+    /// @param mpcCoordinatorFactory The new MPC coordinator factory address
+    function setMPCCoordinatorFactory(address mpcCoordinatorFactory) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        address oldFactory = _mpcCoordinatorFactory;
+        _mpcCoordinatorFactory = mpcCoordinatorFactory;
+
+        emit MPCCoordinatorFactoryUpdated(oldFactory, mpcCoordinatorFactory);
     }
 }

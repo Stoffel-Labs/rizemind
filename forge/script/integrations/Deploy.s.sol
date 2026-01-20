@@ -176,7 +176,8 @@ contract DeployAll is Script {
             selectorFactory,
             calculatorFactory,
             accessControlFactory,
-            compensationFactory
+            compensationFactory,
+            address(0)  // MPC coordinator factory (disabled by default)
         );
         swarmV1Factory = address(swarmV1FactoryContract);
         console.log("  [OK] SwarmV1Factory deployed at:", swarmV1Factory);
@@ -220,6 +221,10 @@ contract DeployAll is Script {
             compensation: SwarmV1Factory.CompensationParams({
                 id: compensationId,
                 initData: abi.encodeWithSelector(SimpleMintCompensation.initialize.selector, "TestToken", "TST", 1000 ether, testAggregator, testSwarmAddress)
+            }),
+            mpcCoordinator: SwarmV1Factory.MPCCoordinatorParams({
+                id: bytes32(0),  // Disabled - no MPC coordinator
+                initData: bytes("")
             }),
             trainingPhaseConfiguration: BaseTrainingPhases.TrainingPhaseConfiguration({
                 ttl: 1000

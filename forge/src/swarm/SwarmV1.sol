@@ -15,6 +15,7 @@ import {RoundEvaluatorRegistry} from "./registry/RoundEvaluatorRegistry.sol";
 import {ContributionCalculator} from "../contribution/ContributionCalculator.sol";
 import {ICompensation} from "../compensation/types.sol";
 import {TrainerContributed} from "../contribution/types.sol";
+import {IMPCCoordinator} from "../mpc/types.sol";
 
 /**
  * @title SwarmV1
@@ -64,6 +65,7 @@ contract SwarmV1 is
     error NotTrainer();
     error NotEvaluator();
     error RewardsAlreadyClaimed(uint256 roundId, address trainer);
+    error MPCNotEnabled();
 
     struct SwarmV1InitializeParams {
         string name;
@@ -72,6 +74,7 @@ contract SwarmV1 is
         address initialContributionCalculator;
         address initialAccessControl;
         address initialCompensation;
+        address initialMPCCoordinator;
         BaseTrainingPhases.TrainingPhaseConfiguration trainingPhaseConfiguration;
         BaseTrainingPhases.EvaluationPhaseConfiguration evaluationPhaseConfiguration;
     }
@@ -107,7 +110,7 @@ contract SwarmV1 is
         __RoundTrainerRegistry_init();
         __RoundEvaluatorRegistry_init();
         __TaskAssignment_init();
-        __SwarmCore_init(params.initialTrainerSelector, params.initialEvaluatorSelector, params.initialContributionCalculator, params.initialAccessControl, params.initialCompensation);
+        __SwarmCore_init(params.initialTrainerSelector, params.initialEvaluatorSelector, params.initialContributionCalculator, params.initialAccessControl, params.initialCompensation, params.initialMPCCoordinator);
     }
 
     function initialize() external virtual override(RoundTrainerRegistry, RoundEvaluatorRegistry, TaskAssignment) {
@@ -138,6 +141,69 @@ contract SwarmV1 is
 
     function updateEvaluatorSelector(address newEvaluatorSelector) external onlyAggregator(msg.sender) {
         _updateEvaluatorSelector(newEvaluatorSelector);
+    }
+
+    function updateMPCCoordinator(address newMPCCoordinator) external onlyAggregator(msg.sender) {
+        _updateMPCCoordinator(newMPCCoordinator);
+    }
+
+    /// @notice Start MPC round for privacy-preserving computation during evaluation
+    /// @param roundId The training round ID
+    /// @param programHash Hash of the MPC program to execute
+    /// @dev Can only be called by the aggregator when MPC is enabled
+    function startMPCRound(uint256 roundId, bytes32 programHash) external onlyAggregator(msg.sender) {
+        if (!isMPCEnabled()) {
+            revert MPCNotEnabled();
+        }
+        IMPCCoordinator(getMPCCoordinator()).startMPCRound(roundId, programHash);
+    }
+
+    /// @notice Transition MPC to input collection phase
+    /// @param roundId The training round ID
+    function transitionMPCToInputCollection(uint256 roundId) external onlyAggregator(msg.sender) {
+        if (!isMPCEnabled()) {
+            revert MPCNotEnabled();
+        }
+        IMPCCoordinator(getMPCCoordinator()).transitionToInputCollection(roundId);
+    }
+
+    /// @notice Trigger MPC computation
+    /// @param roundId The training round ID
+    function triggerMPCComputation(uint256 roundId) external onlyAggregator(msg.sender) {
+        if (!isMPCEnabled()) {
+            revert MPCNotEnabled();
+        }
+        IMPCCoordinator(getMPCCoordinator()).triggerComputation(roundId);
+    }
+
+    /// @notice Finalize MPC round with results
+    /// @param roundId The training round ID
+    /// @param result The MPC computation result
+    function finalizeMPCRound(uint256 roundId, bytes calldata result) external onlyAggregator(msg.sender) {
+        if (!isMPCEnabled()) {
+            revert MPCNotEnabled();
+        }
+        IMPCCoordinator(getMPCCoordinator()).finalizeRound(roundId, result);
+    }
+
+    /// @notice Check if MPC is complete for a round
+    /// @param roundId The training round ID
+    /// @return True if MPC computation is complete
+    function isMPCRoundComplete(uint256 roundId) external view returns (bool) {
+        if (!isMPCEnabled()) {
+            return false;
+        }
+        return IMPCCoordinator(getMPCCoordinator()).isMPCComplete(roundId);
+    }
+
+    /// @notice Get MPC result for a round
+    /// @param roundId The training round ID
+    /// @return The MPC computation result
+    function getMPCRoundResult(uint256 roundId) external view returns (bytes memory) {
+        if (!isMPCEnabled()) {
+            revert MPCNotEnabled();
+        }
+        return IMPCCoordinator(getMPCCoordinator()).getMPCResult(roundId);
     }
 
     function distribute(

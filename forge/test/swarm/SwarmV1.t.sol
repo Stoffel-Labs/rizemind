@@ -97,11 +97,12 @@ contract SwarmV1Test is Test {
         
         // Deploy factory
         factory = new SwarmV1Factory(
-            address(implementation), 
+            address(implementation),
             address(selectorFactory),
             address(calculatorFactory),
             address(accessControlFactory),
-            address(compensationFactory)
+            address(compensationFactory),
+            address(0)  // MPC coordinator factory (disabled)
         );
         
         // Set up initial trainers
@@ -142,6 +143,10 @@ contract SwarmV1Test is Test {
             compensation: SwarmV1Factory.CompensationParams({
                 id: COMPENSATION_ID,
                 initData: abi.encodeWithSelector(SimpleMintCompensation.initialize.selector, "TestToken", "TST", 1000 ether, aggregator, swarmAddress)
+            }),
+            mpcCoordinator: SwarmV1Factory.MPCCoordinatorParams({
+                id: bytes32(0),  // Disabled - no MPC coordinator
+                initData: bytes("")
             }),
             trainingPhaseConfiguration: BaseTrainingPhases.TrainingPhaseConfiguration({
                 ttl: 1000

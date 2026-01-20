@@ -30,12 +30,14 @@ contract DeploySwarmV1Factory is Script {
         SwarmV1 swarmImpl = new SwarmV1();
         
         // Deploy the factory using the implementation address and all factory addresses.
+        // MPC coordinator factory is set to address(0) to disable MPC by default.
         SwarmV1Factory swarmFactory = new SwarmV1Factory(
-            address(swarmImpl), 
+            address(swarmImpl),
             selectorFactoryAddress,
             calculatorFactoryAddress,
             accessControlFactoryAddress,
-            compensationFactoryAddress
+            compensationFactoryAddress,
+            address(0)  // MPC coordinator factory (disabled)
         );
 
         vm.stopBroadcast();
